@@ -16,12 +16,16 @@ documentation (READMEs, guides, changelogs, doc pages).
 
 ## PR descriptions (`$PR_WORK/<TICKET>-pr.md`)
 
-Keep PR descriptions short. Describe what changed and why, as the final state of the code. Do not tell the
-story of how the work got there: no attempts, no command logs, and no list of review findings or fixes.
+Keep PR descriptions short. Always start by explaining why this PR is being created (the motivation and the
+problem it solves), before describing what changed and how. Describe the final state of the code. Do not tell
+the story of how the work got there: no attempts, no command logs, and no list of review findings or fixes.
 
-Sections, in this order (use the repo's PR template if one exists):
+Sections, in this order (adapt to the repo's PR template if one exists, while still stating the motivation
+first before what changed and how):
 
-- Summary: a few bullets on what changed and why (one bullet can name the new test coverage).
+- `## Why`: the motivation for creating this PR (the problem, goal, or context that makes the change needed).
+  Always put this section first.
+- `## What changed`: a few bullets on what changed and how (one bullet can name the new test coverage).
 - `## Decisions and open questions`: choices made and what a reviewer should think about (omit if none).
 - `## Manual checks still needed`: exact verification steps that could not be automated (omit if none).
 - `## Reviews`: leave empty on the first draft (the orchestrator fills it with `review-summary.sh --update-pr`).

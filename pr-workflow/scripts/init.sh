@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: [IMPLEMENTER_MODEL=..] [SCRIBE_MODEL=..] [REVIEWER_MODELS="<id> <id> .."] \
-#          init.sh <RUN_ID> <REPO_PATH> [GH_REPO]
+#          [PR_DRAFT=0|1] init.sh <RUN_ID> <REPO_PATH> [GH_REPO]
 # Make the work directory of a run and its config. Print the export line.
 # Do not ask the user for the models. The defaults: the implementer uses the
 # model of the current pi session, the scribe uses the newest gemini neon
@@ -32,6 +32,11 @@ if [ ! -f "$WORK/config.env" ]; then
       REVIEWER_MODELS="${REVIEWER_MODELS:+$REVIEWER_MODELS }$id"
     done
   fi
+  PR_DRAFT="${PR_DRAFT:-1}"
+  case "$PR_DRAFT" in
+    0|1) ;;
+    *) echo "invalid PR_DRAFT: $PR_DRAFT (expected 0 or 1)" >&2; exit 2 ;;
+  esac
   cat > "$WORK/config.env" <<CONF
 # Config of the pr-workflow run $RUN_ID.
 REPO="$REPO_PATH"
@@ -52,6 +57,8 @@ THINKING="high"
 # The GitHub check of the automated PR review. Set it to "" if the
 # repository has no automated review.
 CLAUDE_REVIEW_CHECK="claude-review"
+# Open PRs as drafts by default (1 = draft, 0 = ready for review).
+PR_DRAFT="$PR_DRAFT"
 CONF
 else
   echo "config exists, not changed: $WORK/config.env (edit it to change models)" >&2

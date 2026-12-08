@@ -37,6 +37,7 @@ Do not ask questions about the workflow. Use these defaults, and change one only
 | automated PR review | the repository's own (for example the `claude-review` GitHub check) |
 | scope | what the prompt names: one task, one ticket, a list, or the open sub-issues of an epic |
 | base branch | the default branch for the first PR; the previous PR's branch for each later item of a list |
+| PR state | draft (`PR_DRAFT=1` in `config.env`). Pass `PR_DRAFT=0` to `init.sh` or `--ready` to `create-pr.sh` only if the user asks for ready-for-review PRs |
 | actions outside the repo | not authorized: publishing, release tags, deploys, infra changes. Park and continue |
 | merges | never merge. The user reviews the PR (or the whole stack) and merges it all at once |
 | pauses | none between items. Stop only for a real blocker (see below) |
@@ -113,7 +114,7 @@ tab (click the card or `/subagents <id>`).
 ```bash
 test "$HERDR_ENV" = 1            # Stop if you are not in herdr.
 S=~/.agents/skills/pr-workflow/scripts
-# Give IMPLEMENTER_MODEL, SCRIBE_MODEL, or REVIEWER_MODELS="<id> <id> .." only if the user named other models.
+# Give IMPLEMENTER_MODEL, SCRIBE_MODEL, REVIEWER_MODELS="<id> <id> ..", or PR_DRAFT=0 only if the user asked for overrides.
 eval "$($S/init.sh <RUN_ID> <REPO_PATH>)"   # Prints: export PR_WORK=~/.cache/pr-workflow/<RUN_ID>
 $S/preflight.sh                  # herdr, gpg signing, models, Advisor, gh auth, clean tree
 ```
@@ -135,10 +136,11 @@ Then:
   the builds to run, and the environment notes (for example the container socket). Keep the test coverage,
   committing, and deliverables sections. Implementers read it first. `$PR_WORK/SCRIBE.md` (copied from
   `templates/SCRIBE.md`) holds the writing and PR-description rules for the `scribe`.
-- **CI facts.** Find out which checks run on PRs (`.circleci/config.yml`, `.github/workflows/*`), and how the
-  automated review is triggered. Set `CLAUDE_REVIEW_CHECK` in `config.env` to its check name, or to `""` if
-  there is none. In the reference repo it runs only on `opened`, `ready_for_review` and `review_requested`, so
-  it reviews each PR exactly once, at creation.
+- **CI facts.** Find out which checks run on PRs (`.circleci/config.yml`, `.github/workflows/*`), whether they
+  run on draft PRs, and how the automated review is triggered. Set `CLAUDE_REVIEW_CHECK` in `config.env` to
+  its check name, or to `""` if there is none (or if it skips draft PRs and this run creates drafts). In the
+  reference repo it runs only on `opened`, `ready_for_review` and `review_requested`, so it reviews each PR
+  exactly once, at creation.
 
 ## The per-PR loop
 
@@ -190,22 +192,25 @@ T=<ticket id>; BASE=<default branch, or the previous ticket branch in a stack>
      tests untouched, committing doc changes with signed conventional commits and a clean tree), and
    - write `$PR_WORK/$T-pr.md` (and polish `$PR_WORK/$T-pr-title.txt` if needed).
    Wait with `herdr_subagent wait` (`timeoutSeconds: 600`, looping on `timedOut`), then verify
-   `$PR_WORK/$T-pr.md` is non-empty and short, and if docs were edited, verify `git status` is clean, commits
-   are signed, and only doc files changed.
+   `$PR_WORK/$T-pr.md` is non-empty, short, and opens with `## Why` (the motivation) before what changed, and
+   if docs were edited, verify `git status` is clean, commits are signed, and only doc files changed.
 7. **Review pass 1, before the PR.** Run one round for each reviewer (see "A review round"). The fixes stay
    local commits.
 8. **Open the PR.** Read `$PR_WORK/$T-pr.md`. If review pass 1 changed anything material, or if the
-   description is too long, send a follow-up to the idle scribe (`herdr_subagent send` + `wait`) to rewrite
-   `$PR_WORK/$T-pr.md` for the final state (and update docs if needed). Run `$S/review-summary.sh $T
-   --update-pr` to put the table of review rounds under `## Reviews`. Then `$S/create-pr.sh $T $BASE` (it
-   refuses a dirty tree and em dashes, pushes, checks that the remote head equals HEAD, and opens the PR
-   against `BASE`). If this is the 2nd or later PR in a stack and `gh stack` is installed, link the open PRs
-   into a GitHub Stack with `gh stack link <pr1> <pr2> ...` (using the explicit PR numbers in bottom-to-top
-   order from `$PR_WORK/*-pr-number`; see "Stacked PR mechanics"). Set a tracker ticket to "In Review".
+   description is too long or does not lead with the motivation (`## Why`), send a follow-up to the idle
+   scribe (`herdr_subagent send` + `wait`) to rewrite `$PR_WORK/$T-pr.md` for the final state (and update
+   docs if needed). Run `$S/review-summary.sh $T --update-pr` to put the table of review rounds under
+   `## Reviews`. Then `$S/create-pr.sh $T $BASE` (it refuses a dirty tree and em dashes, pushes, checks that
+   the remote head equals HEAD, and opens a draft PR against `BASE` by default; pass `--ready` or set
+   `PR_DRAFT=0` only if the user asked for a non-draft PR). If this is the 2nd or later PR in a stack and
+   `gh stack` is installed, link the open PRs into a GitHub Stack with `gh stack link <pr1> <pr2> ...` (using
+   the explicit PR numbers in bottom-to-top order from `$PR_WORK/*-pr-number`; omit `--open` so draft PRs stay
+   drafts; see "Stacked PR mechanics"). Set a tracker ticket to "In Review".
 9. **CI until green.** `$S/wait-pr.sh <PR> 80 --review` (the first time only: it also waits for the
-   automated review). On a failure, see "CI failures": make sure the implementer is idle, `send` the fix
-   prompt via `herdr_subagent`, `wait` until settled, verify commits and clean tree, `$S/push-check.sh`,
-   and `$S/wait-pr.sh <PR> 80` again. Do not continue while any check is red.
+   automated review when `CLAUDE_REVIEW_CHECK` is non-empty; omit `--review` if the automated review skips
+   draft PRs). On a failure, see "CI failures": make sure the implementer is idle, `send` the fix prompt via
+   `herdr_subagent`, `wait` until settled, verify commits and clean tree, `$S/push-check.sh`, and
+   `$S/wait-pr.sh <PR> 80` again. Do not continue while any check is red.
 10. **PR feedback.** `$S/fetch-feedback.sh $T` writes `$PR_WORK/$T-feedback.md` (the automated review and
     comments from people; it leaves out our own replies). Do not wait for people who have not reviewed yet.
     If there is feedback, make sure the implementer is idle and send it ONE prompt with
@@ -392,7 +397,8 @@ Use the official GitHub CLI extension `gh stack` (`github/gh-stack`) to track an
   - Starting at the 2nd PR in the stack, link the open PRs in bottom-to-top order by explicit PR number:
     `gh stack link <pr1> <pr2> ...` (or `gh stack link <stack-number> <new-pr>` to append to an existing
     stack). Pass `--remote origin` if the repo has multiple remotes without `remote.pushDefault` set.
-  - `gh stack link` is additive, preserves existing PR titles and bodies, and corrects base chaining if needed.
+  - `gh stack link` is additive, preserves existing PR titles, bodies, and draft state (do not pass `--open`
+    unless ready-for-review PRs were requested), and corrects base chaining if needed.
   - If the repository does not have GitHub Stacked PRs enabled (exit code 9), the PRs still remain open and
     chained by `--base`: continue normally and note it under "Needs you".
 - **Non-interactive safety (important under a PTY):**
@@ -437,13 +443,16 @@ PR author, say what changed with commit shas, or why not.
 
 ### PR descriptions
 
-Keep them short. A PR description says what changed and why, as the final state of the code. It does not tell
-the story of how the work got there: no attempts, no command logs, no list of review findings or fixes. That
-detail goes in the report (`$PR_WORK/$T-report.md`). The sections (pass these to the `scribe`):
+Keep them short. Always start by explaining why the PR is being created (the motivation and the problem it
+solves), before describing what changed and how. Describe the final state of the code. Do not tell the story
+of how the work got there: no attempts, no command logs, no list of review findings or fixes. That detail
+goes in the report (`$PR_WORK/$T-report.md`). The sections, in order (pass these to the `scribe`):
 
-- a summary: a few bullets on what changed and why (one bullet can name the new test coverage),
-- "Decisions and open questions": the choices made, and what a reviewer should think about (omit if none),
-- "Manual checks still needed": exact steps (omit if none),
+- `## Why`: the motivation for creating the PR (what problem it solves or why the change is needed), always
+  first, before the what/how,
+- `## What changed`: a few bullets on what changed and how (one bullet can name the new test coverage),
+- `## Decisions and open questions`: the choices made, and what a reviewer should think about (omit if none),
+- `## Manual checks still needed`: exact steps (omit if none),
 - `## Reviews`: only the table from `review-summary.sh --update-pr` (round, reviewer model, finding counts),
 - `Closes <TICKET>` for a tracker ticket.
 

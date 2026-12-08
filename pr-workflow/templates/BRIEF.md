@@ -85,10 +85,11 @@ Add automated tests around every feature that the change touches, to show that b
    documentation updates and the PR description to the `scribe` subagent (give it clear notes in your report).
 2. PR title in `$PR_WORK/<TICKET>-pr-title.txt` (one line, conventional-commit style; for a tracker ticket it ends
    with ` (<TICKET>)`).
-3. A short report in `$PR_WORK/<TICKET>-report.md`: what changed and why, what was verified (commands and
-   results), the new tests and what each one protects, the mutation check result, what is left undone or
-   risky, the decisions and open questions for reviewers, manual checks still needed, and any notes or
-   instructions for the `scribe` (for composing `$PR_WORK/<TICKET>-pr.md` and updating user-facing docs).
+3. A short report in `$PR_WORK/<TICKET>-report.md`: why the change is needed (motivation), what changed and
+   how, what was verified (commands and results), the new tests and what each one protects, the mutation check
+   result, what is left undone or risky, the decisions and open questions for reviewers, manual checks still
+   needed, and any notes or instructions for the `scribe` (for composing `$PR_WORK/<TICKET>-pr.md` and
+   updating user-facing docs).
 4. Write all deliverables and finish all commits before your final reply. Only if your prompt names a signal
    file (fallback mode without `herdr_subagent`), `touch` it as your very last action after all files and
    commits are written.
