@@ -1,6 +1,6 @@
 ---
 name: pr-workflow
-description: Take work from a task or ticket to a green, reviewed PR. You stay the orchestrator; an implementer subagent (current model, with configured Advisor) writes code and tests, a scribe subagent (default newest gemini neon, no Advisor) authors docs, PR titles, and PR descriptions, and sequential reviewer models (default neon, astra, fable; no Advisor) review before and after opening the draft PR. Once CI is green and reviews pass, the PR is marked ready for review and the tracker ticket moves to In Review. Works for a single PR or a list of tickets as stacked PRs. Do not ask the user about the workflow. Use when the user asks to implement a ticket or task as a PR, work through tickets with subagents, use stacked PRs, or "only move on when green".
+description: Take work from a task or ticket to a green, reviewed PR. You stay the orchestrator; an implementer subagent (current model, with configured Advisor) writes code and tests, a scribe subagent (default newest gemini neon, no Advisor) authors docs, PR titles, and PR descriptions, and sequential reviewer models (default neon, astra, fable; no Advisor) review one at a time, with fixes between rounds, before and after opening the draft PR. Once CI is green and reviews pass, the PR is marked ready for review and the tracker ticket moves to In Review. Works for a single PR or a list of tickets as stacked PRs. Do not ask the user about the workflow. Use when the user asks to implement a ticket or task as a PR, work through tickets with subagents, use stacked PRs, or "only move on when green".
 ---
 
 # PR workflow with herdr + pi subagents
@@ -21,7 +21,7 @@ Do not ask the user about workflow choices; use these defaults unless the prompt
 | -- | -- | -- |
 | implementer | current session model (`$PI_PROVIDER/$PI_MODEL`), one fresh worker per ticket | `IMPLEMENTER_MODEL`; omit `advisor` so global `~/.pi/agent/advisor.json` applies (never edit `advisor.json`) |
 | scribe | newest `gemini neon` (`init.sh` resolves it), writes docs, PR title, and PR description | `SCRIBE_MODEL`; pass `advisor: false` |
-| reviewers | newest `neon`, `astra`, `fable` in order (`init.sh` resolves them), read-only | `REVIEWER_MODELS`; pass `advisor: false`. Round N uses index `(N-1) % count` |
+| reviewers | newest `neon`, `astra`, `fable`, one at a time in order (`init.sh` resolves them), read-only | `REVIEWER_MODELS`; pass `advisor: false`. Round N uses index `(N-1) % count`. Never run reviewers in parallel |
 | automated PR review | repo's own check (for example `claude-review`) | `CLAUDE_REVIEW_CHECK`; set to `""` if the repo has none |
 | scope | what the prompt names: one task, one ticket, a list, or open epic sub-issues | |
 | base branch | default branch for PR 1; previous PR's branch for later items in a stack | |
@@ -36,8 +36,9 @@ Do not ask the user about workflow choices; use these defaults unless the prompt
   it). Always `wait` with `timeoutSeconds: 600`; if `timedOut: true`, call `wait` again (never re-`start` or
   `send`). On `blocked`, tell the user to open the tab (`/subagents <id>`). On `failed`/`aborted`/`disconnected`,
   inspect `output` and `sessionFile`. `completed` means Pi stopped responding, not that deliverables passed:
-  verify files/commits and `send` a follow-up if needed. Never run two workers that edit the shared checkout
-  at the same time. If `herdr_subagent` is unavailable, see [FALLBACK.md](FALLBACK.md).
+  verify files/commits and `send` a follow-up if needed. Never run two workers at the same time (including
+  read-only reviewers: each review round depends on the prior round's report and fixes). If `herdr_subagent`
+  is unavailable, see [FALLBACK.md](FALLBACK.md).
 - **Advisor:** In the implementer's first prompt, explicitly name the consequential decisions worth taking to
   the Advisor. If `preflight.sh` prints an Advisor `WARN`, continue and include it in the summary.
 
@@ -99,7 +100,9 @@ T=<ticket id>; BASE=<default branch or previous stacked branch>
    `$PR_WORK/$T-pr-title.txt` and `$PR_WORK/$T-pr.md`. Verify `$PR_WORK/$T-pr.md` is short and leads with
    `## Why` before `## What changed`, `$PR_WORK/$T-pr-title.txt` is one line with no em dashes, and if docs
    changed, `git status` is clean, commits are signed, and only doc files changed.
-6. **Review pass 1 (pre-PR):** Run one round per reviewer in order (see "Review rounds"). Fixes stay local.
+6. **Review pass 1 (pre-PR):** Run the reviewers sequentially, one at a time, completing the full
+   review-triage-fix cycle in "Review rounds" before starting the next reviewer (never run reviewers in
+   parallel). Fixes stay local.
 7. **Open draft PR:** Read `$PR_WORK/$T-pr.md`. If pass 1 made material changes, or the description is too
    long or does not lead with `## Why`, `send` a follow-up to the idle scribe to rewrite `$PR_WORK/$T-pr.md`
    (and update `pr-title.txt` or docs if needed). Run `$S/review-summary.sh $T --update-pr`, then
@@ -119,10 +122,11 @@ T=<ticket id>; BASE=<default branch or previous stacked branch>
    `gh pr edit <PR> --body-file $PR_WORK/$T-pr.md` if `$PR_WORK/$T-pr.md` changed, and post replies with
    `$S/post-replies.py $T` (later rounds: `$T-replies2.md` and `$S/post-replies.py $T <PR> $PR_WORK/$T-replies2.md`).
 10. **Review pass 2:** Check the last line of `$PR_WORK/$T-reviews.tsv` (column 5 is the reviewed SHA). If
-    `git rev-parse --short HEAD` matches it, skip pass 2 and note it in the summary. Otherwise run one round
-    per reviewer in order; then, while the latest round had high or medium findings that changed code, run
-    one more round (stop once a round has no high/medium findings to fix, or after 3 extra rounds and report
-    open findings).
+    `git rev-parse --short HEAD` matches it, skip pass 2 and note it in the summary. Otherwise run the
+    reviewers sequentially, one at a time (complete the full review-triage-fix cycle for each before starting
+    the next; never in parallel); then, while the latest round had high or medium findings that changed code,
+    run one more round (stop once a round has no high/medium findings to fix, or after 3 extra rounds and
+    report open findings).
 11. **Final push and CI:** If pass 2 or CI fixes made material changes, have the idle scribe update
     `$PR_WORK/$T-pr.md` (and affected docs). Run `$S/push-check.sh`, `$S/review-summary.sh $T --update-pr`,
     `gh pr edit <PR> --body-file $PR_WORK/$T-pr.md`, and `$S/wait-pr.sh <PR> 80`. If a CI fix changes
@@ -140,6 +144,10 @@ T=<ticket id>; BASE=<default branch or previous stacked branch>
 
 ## Review rounds
 
+**Strictly sequential, never parallel.** Complete steps 1 to 3 for one reviewer before calling
+`$S/start-review.sh --prepare` for the next. Each later reviewer receives the updated diff and earlier reports
+so it verifies the fixes and avoids duplicate findings.
+
 1. Run `$S/start-review.sh --prepare $T $BASE` (writes diff, log, and prompt including earlier reports and PR
    feedback; appends to `$PR_WORK/$T-reviews.tsv`; prints `round`, `model`, `id`, `prompt`, `output`).
    Start reviewer via `herdr_subagent` (`name: "$T-r$ROUND"`, `model: <model>`, `advisor: false`, `cwd: <REPO>`,
@@ -153,7 +161,8 @@ T=<ticket id>; BASE=<default branch or previous stacked branch>
    - **Reject with evidence:** settle disputes between reviewers and the implementer with a reproduction or
      tool run, not by majority.
 3. If there are items to fix, send ONE prompt to the idle implementer naming the report path, items to fix,
-   and requiring NEW commits. Wait and verify commits before starting the next round.
+   and requiring NEW commits. Wait and verify commits. Only after the round's fixes are committed (or there
+   are no items to fix) may you run `$S/start-review.sh --prepare` for the next reviewer.
 
 ## PR summary
 
@@ -224,9 +233,9 @@ Stacked PRs let the user review and merge the whole stack at once. Never run `gh
   Always lead with `## Why` (motivation) before `## What changed`, followed by optional `## Decisions and open
   questions`, optional `## Manual checks still needed`, `## Reviews` (table from `review-summary.sh`), and
   `Closes <TICKET>`. Rewrite on later material changes; do not append history.
-- **Do not run dependent steps in parallel** (e.g. push and `create-pr`, or reading files a worker is still
-  writing). Never push while an implementer is working (if it happens, recover with `git reset --soft
-  origin/<branch>` and a new commit, not a force-push).
+- **Do not run dependent steps in parallel** (e.g. multiple review rounds, push and `create-pr`, or reading
+  files a worker is still writing). Never push while an implementer is working (if it happens, recover with
+  `git reset --soft origin/<branch>` and a new commit, not a force-push).
 - **gpg expiry:** if commit signing fails, stop and ask the user to unlock gpg; review and commit any work
   a worker left staged.
 - **Side PRs:** use a `git worktree` instead of switching branches in the shared checkout.
